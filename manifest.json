@@ -1,0 +1,20 @@
+﻿{
+  "name": "Bumper Raja",
+  "short_name": "Bumper Raja",
+  "description": "Bumper Raja arcade driving game",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
+
