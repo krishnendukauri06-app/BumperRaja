@@ -1,0 +1,76 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Prepare web assets
+        run: |
+          rm -rf www
+          mkdir -p www
+          cp index.html www/
+          cp sw.js www/
+          cp manifest.json www/
+          cp icon-512.png www/
+          cp *.mp3 www/
+          echo "Contents of www/:"
+          ls -lh www/
+
+      - name: Verify MP3 files
+        run: |
+          for i in 1 2 3 4 5 6; do
+            test -f "www/${i}.mp3" || { echo "ERROR: Missing www/${i}.mp3"; exit 1; }
+          done
+          echo "All 6 MP3 files confirmed."
+
+      - name: Configure and build Capacitor Android project
+        run: |
+          if [ ! -f package.json ]; then
+            npm init -y
+          fi
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.bumperraja.game",
+            "appName": "Bumper Raja",
+            "webDir": "www"
+          }
+          EOF
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          echo "Contents bundled inside APK public folder:"
+          ls -lh android/app/src/main/assets/public/
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bumper-Raja-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
