@@ -63,6 +63,99 @@ jobs:
           echo "Contents bundled inside APK public folder:"
           ls -lh android/app/src/main/assets/public/
 
+      - name: Generate Android app icons
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil
+          python3 - << 'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          res_dir = "android/app/src/main/res"
+          src = Image.open("icon-512.png").convert("RGBA")
+          w, h = src.size
+
+          # Detect background color from opaque corners (falls back to black)
+          corners = [
+              src.getpixel((0, 0)),
+              src.getpixel((w - 1, 0)),
+              src.getpixel((0, h - 1)),
+              src.getpixel((w - 1, h - 1)),
+          ]
+          opaque = [c[:3] for c in corners if c[3] > 200]
+          bg_rgb = (
+              tuple(sum(c[i] for c in opaque) // len(opaque) for i in range(3))
+              if opaque
+              else (0, 0, 0)
+          )
+
+          # Pad to a 1:1 square so non-square logos do not stretch
+          side = max(w, h)
+          square = Image.new("RGBA", (side, side), bg_rgb + (255 if opaque else 0,))
+          square.paste(src, ((side - w) // 2, (side - h) // 2), src)
+
+          # Flatten onto solid background for legacy launcher icons
+          flat = Image.new("RGBA", (side, side), bg_rgb + (255,))
+          flat.paste(square, (0, 0), square)
+
+          resample = getattr(Image, "Resampling", Image).LANCZOS
+
+          densities = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (legacy_px, adaptive_px) in densities.items():
+              out = os.path.join(res_dir, folder)
+              os.makedirs(out, exist_ok=True)
+
+              # Standard square launcher icon
+              flat.resize((legacy_px, legacy_px), resample).save(
+                  os.path.join(out, "ic_launcher.png")
+              )
+
+              # Smooth circular launcher icon
+              mask_hi = Image.new("L", (legacy_px * 2, legacy_px * 2), 0)
+              ImageDraw.Draw(mask_hi).ellipse(
+                  (0, 0, legacy_px * 2 - 1, legacy_px * 2 - 1), fill=255
+              )
+              mask = mask_hi.resize((legacy_px, legacy_px), resample)
+              round_icon = Image.new("RGBA", (legacy_px, legacy_px), (0, 0, 0, 0))
+              round_icon.paste(flat.resize((legacy_px, legacy_px), resample), (0, 0), mask)
+              round_icon.save(os.path.join(out, "ic_launcher_round.png"))
+
+              # Adaptive background layer
+              Image.new("RGBA", (adaptive_px, adaptive_px), bg_rgb + (255,)).save(
+                  os.path.join(out, "ic_launcher_bg.png")
+              )
+
+              # Adaptive foreground layer (68% keeps text/edges inside safe zone)
+              fg_canvas = Image.new("RGBA", (adaptive_px, adaptive_px), (0, 0, 0, 0))
+              logo_px = int(adaptive_px * 0.68)
+              logo_scaled = square.resize((logo_px, logo_px), resample)
+              offset = (adaptive_px - logo_px) // 2
+              fg_canvas.paste(logo_scaled, (offset, offset), logo_scaled)
+              fg_canvas.save(os.path.join(out, "ic_launcher_foreground.png"))
+
+          # Point Android 8+ adaptive icons to the generated layers
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi, exist_ok=True)
+          adaptive_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@mipmap/ic_launcher_bg"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          """
+          for xml_name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(os.path.join(anydpi, xml_name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+
+          print(f"Android launcher icons generated (background RGB: {bg_rgb}).")
+          EOF
+
       - name: Build Debug APK
         run: |
           cd android
